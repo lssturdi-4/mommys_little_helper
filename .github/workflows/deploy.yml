@@ -1,0 +1,85 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  id-token: write   # lets GitHub request the Azure login token
+  contents: read
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false   # never cut a deploy off halfway
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci && npm run build
+        working-directory: frontend
+      - run: cp -r frontend/dist backend/frontend_dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app
+          path: backend
+          include-hidden-files: true
+
+  deploy-staging:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: app
+          path: app
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - uses: azure/webapps-deploy@v3
+        with:
+          app-name: ${{ vars.STAGING_APP_NAME }}
+          package: app
+      - name: Health check
+        run: |
+          curl --fail --retry 10 --retry-delay 15 --retry-all-errors \
+            https://${{ vars.STAGING_APP_NAME }}.azurewebsites.net/healthz
+
+  deploy-production:
+    needs: deploy-staging
+    runs-on: ubuntu-latest
+    environment: production   # pauses here until you approve
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: app
+          path: app
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - uses: azure/webapps-deploy@v3
+        with:
+          app-name: ${{ vars.PROD_APP_NAME }}
+          slot-name: staging
+          package: app
+      - name: Health check the new version
+        run: |
+          curl --fail --retry 10 --retry-delay 15 --retry-all-errors \
+            https://${{ vars.PROD_APP_NAME }}-staging.azurewebsites.net/healthz
+      - name: Swap into production
+        run: |
+          az webapp deployment slot swap \
+            --resource-group ${{ vars.PROD_RESOURCE_GROUP }} \
+            --name ${{ vars.PROD_APP_NAME }} \
+            --slot staging --target-slot production
