@@ -8,7 +8,7 @@ How to use this file: tick the box when an item is done and tested. Each phase e
 
 ## Phase 0: Decisions and accounts
 
-- [ ] **0.1** Create a dedicated private GitHub repository. Add the README, put the design doc in `docs/design.md`, and list `.env*` in `.gitignore`.
+- [x] **0.1** Create a dedicated private GitHub repository. Add the README, put the design doc in `docs/design.md`, and list `.env*` in `.gitignore`.
 - [ ] **0.2** Set up the Azure subscription with a budget and cost alerts. Check whether Microsoft for Startups credits apply.
 - [ ] **0.3** Choose one US Azure region that offers Azure OpenAI and PostgreSQL Flexible Server. Confirm Azure OpenAI access and model quota now, since approvals can take time.
 - [ ] **0.4** Decide the open questions from the design doc: PWA only or Capacitor later, pricing and billing provider, milk stash default visibility, read-only or confirm-to-log MiMi, data retention periods.
