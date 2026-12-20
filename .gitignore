@@ -1,1 +1,11 @@
 .env*
+__pycache__/
+*.pyc
+.venv/
+db.sqlite3
+.ruff_cache/
+.pytest_cache/
+node_modules/
+frontend/dist/
+backend/frontend_dist/
+backend/staticfiles/
