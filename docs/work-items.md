@@ -9,13 +9,13 @@ How to use this file: tick the box when an item is done and tested. Each phase e
 ## Phase 0: Decisions and accounts
 
 - [x] **0.1** Create a dedicated private GitHub repository. Add the README, put the design doc in `docs/design.md`, and list `.env*` in `.gitignore`.
-- [ ] **0.2** Set up the Azure subscription with a budget and cost alerts. Check whether Microsoft for Startups credits apply.
-- [ ] **0.3** Choose one US Azure region that offers Azure OpenAI and PostgreSQL Flexible Server. Confirm Azure OpenAI access and model quota now, since approvals can take time.
-- [ ] **0.4** Decide the open questions from the design doc: PWA only or Capacitor later, pricing and billing provider, milk stash default visibility, read-only or confirm-to-log MiMi, data retention periods.
-- [ ] **0.5** Register a domain and plan the email sending domain (SPF, DKIM and DMARC records).
-- [ ] **0.6** [SEC] Turn on multi-factor authentication for every Azure and GitHub account involved. No shared accounts.
-- [ ] **0.7** [SEC] In GitHub, enable secret scanning with push protection, Dependabot alerts and security updates, and require two-factor authentication.
-- [ ] **0.8** [SEC] Use Azure role-based access with least privilege. Keep a separate everyday account from the one with owner rights.
+- [x] **0.2** Set up the Azure subscription with a budget and cost alerts. Check whether Microsoft for Startups credits apply.
+- [x] **0.3** Choose one US Azure region that offers Azure OpenAI and PostgreSQL Flexible Server. Confirm Azure OpenAI access and model quota now, since approvals can take time.
+- [x] **0.4** Decide the open questions from the design doc: PWA only or Capacitor later, pricing and billing provider, milk stash default visibility, read-only or confirm-to-log MiMi, data retention periods.
+- [x] **0.5** Register a domain and plan the email sending domain (SPF, DKIM and DMARC records).
+- [x] **0.6** [SEC] Turn on multi-factor authentication for every Azure and GitHub account involved. No shared accounts.
+- [x] **0.7** [SEC] In GitHub, enable secret scanning with push protection, Dependabot alerts and security updates, and require two-factor authentication.
+- [x] **0.8** [SEC] Use Azure role-based access with least privilege. Keep a separate everyday account from the one with owner rights.
 
 **Gate 0:** repo exists, Azure budget alert is on, region chosen, open questions answered, MFA on everywhere.
 
