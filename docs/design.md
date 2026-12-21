@@ -1,6 +1,8 @@
 # Mommy's Little Helper: design map
 
-Last updated 2026-12-13. Stack: Django, React, Azure PostgreSQL, Azure Key Vault, Azure App Service, GitHub Actions.
+Last updated 2026-12-20. Stack: Django, React, Azure PostgreSQL, Azure Key Vault, Azure App Service, GitHub Actions. Region: Canada Central.
+
+This project is built as a software developer portfolio piece on an Azure for Students subscription, so it runs a cost-reduced version of the full design. The section "Cost-reduced deployment" lists every place the two differ and how to scale up. Everything else in this document applies to both.
 
 ## Overview
 
@@ -44,21 +46,47 @@ flowchart LR
 
 Browsers reach App Service over HTTPS. Django talks to PostgreSQL, Key Vault, Blob Storage, Azure OpenAI and Communication Services using the app's managed identity, so no service passwords live in config. A scheduled worker runs the same codebase for reminders and summaries. When traffic or team size justifies it, move the React build to Static Web Apps behind Front Door.
 
+The staging and production apps are two separate web apps on one App Service plan, each with its own managed identity and its own database on a shared PostgreSQL server (see "Cost-reduced deployment").
+
+## Cost-reduced deployment
+
+The full design assumes a funded team: separate resource groups, a Premium plan with a production slot, a PostgreSQL server per environment, and private endpoints. That costs several times what a portfolio project on student credit can carry. The cost-reduced deployment keeps the same structure and security model at roughly a quarter of the cost, about US$30 a month (estimate; check the Azure pricing calculator for Canada Central).
+
+| Full design | Cost-reduced deployment | What is kept |
+| --- | --- | --- |
+| A resource group per environment | One resource group, `rg-mlh` | Bicep parameter files still define each environment separately |
+| A Premium v3 plan per environment, with a `staging` slot on production | One Basic B1 Linux plan running two web apps, `app-mlh-staging` and `app-mlh-prod` | Deploy to staging, health check, manual approval, deploy to production |
+| Rollback by slot swap | Rollback by redeploying the last good build | A practiced, documented rollback |
+| A PostgreSQL server per environment | One Burstable B1ms server (32 GB) with two databases, `mlh_staging` and `mlh_prod` | Each app has its own managed identity and database role; staging cannot read production data |
+| GitHub deploys with an Entra app registration holding Contributor on each resource group | GitHub deploys with one user-assigned managed identity per environment, each holding Website Contributor on its own web app only | No stored cloud passwords; tighter scope than the full design |
+| Private endpoints and VNet integration before real data | Public endpoints with firewall rules, TLS required and Entra-only sign-in; private networking is in the Bicep behind a switch that is off | The network hardening is written and can be turned on |
+| Separate everyday and owner accounts | One account (a student subscription allows only one) | Accepted exception; MFA is on |
+
+**Region.** Canada Central: the student subscription's region policy refused PostgreSQL in West US 3, and Canada Central offers App Service, PostgreSQL Flexible Server and Azure OpenAI to this subscription. All resources live there. Azure OpenAI uses a Global Standard deployment, which may process prompts in any Azure region; state this in the privacy policy.
+
+**Keeping cost down**
+
+- Stop the PostgreSQL server when not working on the project. Compute stops billing; storage does not. Azure starts a stopped server again after 7 days.
+- Check the subscription's Free services page; B1ms with 32 GB of storage may be covered for part of each month.
+- Keep the resource-group budget alert on.
+
+**Scaling up to the full design.** Because every resource is in Bicep, moving to a pay-as-you-go subscription or to the full design is a parameter change and a redeploy: separate resource groups, a Premium v3 plan with a `staging` slot, a second PostgreSQL server, and the private networking switch turned on. Do this before the app holds real user data.
+
 ## Azure services map
 
-Beyond the four services you named, v1 also needs Azure OpenAI for MiMi, Communication Services for email, Blob Storage, and Application Insights; networking hardening and caching can follow.
+Beyond App Service, PostgreSQL and Key Vault, v1 also needs Azure OpenAI for MiMi, Communication Services for email, Blob Storage, and Application Insights; networking hardening and caching can follow.
 
 | Service | Used for | When | Note |
 | --- | --- | --- | --- |
-| App Service (Linux) | Runs Django with gunicorn and serves the React build | v1 | Start on a Basic or Premium v3 plan; add deployment slots for staging |
-| Database for PostgreSQL, Flexible Server | All app data | v1 | Turn on automated backups and point-in-time restore; Entra authentication instead of a stored password |
-| Key Vault | Django SECRET_KEY, third-party keys, web-push signing keys | v1 | App Service reads them through Key Vault references and its managed identity |
-| Managed identity (Microsoft Entra) | Passwordless access from the app to every service here | v1 | No cost |
-| Azure OpenAI | The model behind MiMi | v1 | Built-in content filtering; keep prompts and logs inside your Azure tenant |
+| App Service (Linux) | Runs Django with gunicorn and serves the React build | v1 | One Basic B1 plan hosting the staging and production web apps; Python 3.14 runtime |
+| Database for PostgreSQL, Flexible Server | All app data | v1 | One Burstable B1ms server with a database per environment; automated backups and point-in-time restore; Entra authentication only, no passwords |
+| Key Vault | Django SECRET_KEY, third-party keys, web-push signing keys | v1 | Role-based access; App Service reads secrets through Key Vault references and its managed identity |
+| Managed identity (Microsoft Entra) | Passwordless access from the app to every service here, and GitHub's login to Azure | v1 | No cost. User-assigned: one per web app, one per GitHub environment |
+| Azure OpenAI | The model behind MiMi | v1 | Global Standard deployment; built-in content filtering |
 | Communication Services (Email) | Invites, verification, password reset, reminders | v1 | Needs a verified sending domain |
 | Blob Storage | Data exports, baby photos, static media | v1 | Private container; short-lived signed URLs |
 | Application Insights + Log Analytics | Logs, traces, alerts | v1 | Scrub PII from logs before they leave the app |
-| Virtual network + private endpoints | Keeps PostgreSQL, Key Vault and Storage off the public internet | Before real user data | Needs App Service VNet integration; check plan tier |
+| Virtual network + private endpoints | Keeps PostgreSQL, Key Vault and Storage off the public internet | Before real user data | Written in Bicep behind a switch that is off in the cost-reduced deployment; B1 supports VNet integration |
 | WebJobs or Container Apps jobs | Reminders, daily summaries, milk-expiry alerts | v1 or v1.1 | Same Django codebase as a management command on a schedule |
 | Front Door + WAF | Custom domain, global CDN, web application firewall | Later | v1 can use an App Service custom domain with a managed certificate |
 | Cache for Redis | Caching, rate limits, job queue broker | Later | Add when jobs or MiMi rate limiting outgrow the database |
@@ -175,7 +203,7 @@ The app stores parent emails, a baby's feeding and health-adjacent routine, phot
 - Transport and sessions: HTTPS only, HSTS, secure and HttpOnly cookies, CSRF protection.
 - Passwords: Argon2 hashing, email verification, breached-password check, optional MFA after v1.
 - Secrets: everything in Key Vault; none in the repo, app settings or the React bundle. No `.env` files anywhere in the build: settings come from process environment variables (compose file locally, App Service settings in Azure) and secrets are read from Key Vault with `DefaultAzureCredential`. List `.env*` in `.gitignore` as a safeguard.
-- Network: private endpoints for PostgreSQL, Key Vault and Storage before real user data is stored.
+- Network: private endpoints for PostgreSQL, Key Vault and Storage before real user data is stored. Until then (cost-reduced deployment), public endpoints are limited by firewall rules, TLS is required, Storage refuses shared-key access, and PostgreSQL accepts Entra sign-in only.
 - Access: managed identity for services; Azure role-based access with least privilege; no shared admin accounts.
 - At rest: Azure encrypts PostgreSQL and Storage by default; add customer-managed keys only if a customer or regulator requires it.
 - Data handling: scrub emails and baby names from logs; keep production data out of dev and staging.
@@ -187,7 +215,7 @@ The app stores parent emails, a baby's feeding and health-adjacent routine, phot
 - Export all of a user's data as a file in Blob Storage, delivered by a time-limited link.
 - Delete account: remove personal data, remove the user from shared babies, and delete a baby's data when its owner deletes it. Document how long backups retain deleted data.
 
-**Region:** choose one US Azure region that offers both Azure OpenAI and Flexible Server zone redundancy, and keep all resources there.
+**Region:** keep all resources in one region. The cost-reduced deployment uses Canada Central (see "Cost-reduced deployment"). For a launch with real users, choose one US region that offers both Azure OpenAI and Flexible Server zone redundancy, on a pay-as-you-go subscription.
 
 ## API and frontend structure
 
@@ -195,7 +223,7 @@ A versioned REST API built with Django REST Framework serves a React and TypeScr
 
 **Repository layout**
 
-- backend/: Django project with apps accounts, connections, babies, tracking (feeds, diapers, sleep, activities), stash (pump sessions, milk bags), reminders, mimi.
+- backend/: Django project (settings package `config`) with apps accounts, connections, babies, tracking (feeds, diapers, sleep, activities), stash (pump sessions, milk bags), reminders, mimi. Python 3.14; dependencies managed with uv (`pyproject.toml`, `uv.lock`), with a generated `requirements.txt` for App Service.
 - frontend/: Vite, React, TypeScript, React Router, TanStack Query, Tailwind CSS.
 - infra/: Bicep templates for every Azure resource.
 - .github/workflows/: build, test and deploy pipelines.
@@ -231,27 +259,31 @@ Run three environments, deploy from GitHub Actions with no stored cloud credenti
 | Environment | Where | Data |
 | --- | --- | --- |
 | Local | Docker Compose with Postgres, Django and the Vite dev server; settings from the compose file, secrets from Key Vault via `az login` | Seed data only |
-| Staging | Own resource group; smaller App Service and PostgreSQL tiers | Fake data only |
-| Production | Own resource group, private networking, backups on | Real user data |
+| Staging | Web app `app-mlh-staging` on the shared plan; database `mlh_staging` on the shared server | Fake data only |
+| Production | Web app `app-mlh-prod` on the shared plan; database `mlh_prod` on the shared server; backups on | Real user data (only after scaling up to the full design) |
+
+All Azure resources live in resource group `rg-mlh` and are defined in `infra/`. `shared.bicep` deploys what both environments use once: the App Service plan, PostgreSQL server, Log Analytics workspace and Azure OpenAI account, and refers to the existing Communication Services resource. `main.bicep` deploys one environment's own resources (web app, managed identities, database, Key Vault, Storage account, Application Insights) and runs once per parameter file, `staging.bicepparam` and `production.bicepparam`.
 
 **Pipeline**
 
-1. On each pull request: lint, run pytest and the front-end tests, check migrations, scan dependencies.
+1. On each pull request: lint, run pytest and the front-end tests, check migrations, check that `requirements.txt` matches `uv.lock`, scan dependencies.
 2. On merge to main: build the React app and package it with the Django code.
-3. Deploy to the staging environment (its own App Service and database), then run a health check.
-4. After a manual approval, deploy to the production app's staging slot, health-check it, then swap it into production.
+3. Deploy to the staging web app, then run a health check.
+4. After a manual approval, deploy the same package to the production web app and run a health check.
 
-GitHub Actions signs in to Azure through OpenID Connect federation, so no Azure secret is stored in GitHub. Migrations run when the app starts, and a production slot shares the production database, so write migrations the previous app version still works with: add columns first, remove them a release later.
+GitHub Actions signs in to Azure through OpenID Connect federation with a user-assigned managed identity per environment, so no Azure secret is stored in GitHub. Migrations run when the app starts. Rolling back means running an older build against a database the newer build already migrated, so write migrations the previous app version still works with: add columns first, remove them a release later.
+
+Without a slot, a production deploy restarts the app, so expect a short interruption during each release. The full design's slot swap removes it.
 
 **Operations**
 
 - Alerts on error rate, response time, database CPU and storage, and Azure OpenAI spend.
 - Do a test restore of a PostgreSQL backup before launch and again each quarter.
-- Keep a short runbook: rollback by swapping slots, rotating a secret in Key Vault, restoring the database.
+- Keep a short runbook: rollback by redeploying the last good build, rotating a secret in Key Vault, restoring the database.
 
 **Cost**
 
-Price the final design in the Azure pricing calculator for your chosen region. Fixed costs come from the App Service plan, PostgreSQL compute and storage, and private endpoints; Azure OpenAI is billed by usage, so MiMi's token caps are your cost control. Check whether Microsoft for Startups offers Azure credits for Sturdy Software.
+The cost-reduced deployment runs at roughly US$30 a month: about half for the B1 App Service plan, the rest mostly PostgreSQL compute and storage. Key Vault, Storage, Application Insights and Azure OpenAI cost little at development volumes, and MiMi's token caps are the control on Azure OpenAI. Price the full design in the Azure pricing calculator before scaling up; its fixed costs come from the Premium plans, a second PostgreSQL server and private endpoints. Check whether Microsoft for Startups offers Azure credits for Sturdy Software.
 
 ## GitHub deployment guide
 
@@ -259,11 +291,13 @@ Every deployment goes through GitHub Actions: a workflow is a YAML file in `.git
 
 **Five safety layers**
 
-1. Branch protection on main: changes need a pull request and passing checks (Settings, Branches). Branch protection and approval gates on private repos may need GitHub Pro; check your plan.
+1. Branch protection on main: changes need a pull request and passing checks (Settings, Branches).
 2. CI tests, so broken code cannot merge.
 3. Staging first, then a manual approval before production (GitHub Environments with a required reviewer).
-4. A health check and a slot swap, so a bad release is caught before users see it and can be swapped back.
+4. A health check after each deploy, so a bad release is caught on staging before it reaches production, and a practiced rollback.
 5. No stored cloud passwords: GitHub logs in to Azure with OpenID Connect.
+
+Branch protection and environment approval rules on a private repository may need a paid GitHub plan; check yours. On a public repository, which suits a portfolio project, they are free.
 
 Use a dedicated repository for the app. Workflows only run from `.github/workflows/` at a repository's root, so a project in a subfolder of another repo complicates everything.
 
@@ -288,7 +322,7 @@ jobs:
         working-directory: backend
     services:
       postgres:
-        image: postgres:16
+        image: postgres:18
         env:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: mlh_test
@@ -301,14 +335,19 @@ jobs:
       DJANGO_SECRET_KEY: ci-only-not-a-real-secret
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: astral-sh/setup-uv@v6
         with:
-          python-version: '3.12'
-          cache: pip
-          cache-dependency-path: backend/requirements.txt
-      - run: pip install -r requirements.txt
-      - run: python manage.py makemigrations --check --dry-run
-      - run: pytest
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - run: uv sync --locked
+      - name: requirements.txt matches uv.lock
+        run: |
+          uv export --locked --no-dev --no-emit-project --no-header -o /tmp/requirements.txt
+          diff /tmp/requirements.txt requirements.txt
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run python manage.py makemigrations --check --dry-run
+      - run: uv run pytest
 
   frontend:
     runs-on: ubuntu-latest
@@ -328,7 +367,7 @@ jobs:
       - run: npm run build
 ```
 
-The variable names `DATABASE_URL` and `DJANGO_SECRET_KEY` assume your Django settings read them; adjust to your code. The `makemigrations --check` step fails the build if a model changed without a migration.
+The test database uses a throwaway password because it exists only inside the CI run; the deployed apps use Entra sign-in. The variable names `DATABASE_URL` and `DJANGO_SECRET_KEY` assume your Django settings read them; adjust to your code. The `makemigrations --check` step fails the build if a model changed without a migration. The `requirements.txt` check fails if a dependency was added with `uv add` but the export was not re-run; generate the committed file with the same command (`uv export --no-dev --no-emit-project --no-header -o requirements.txt`) so the two compare equal.
 
 **`.github/workflows/deploy.yml`**
 
@@ -377,17 +416,17 @@ jobs:
           path: app
       - uses: azure/login@v2
         with:
-          client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       - uses: azure/webapps-deploy@v3
         with:
-          app-name: ${{ vars.STAGING_APP_NAME }}
+          app-name: ${{ vars.APP_NAME }}
           package: app
       - name: Health check
         run: |
           curl --fail --retry 10 --retry-delay 15 --retry-all-errors \
-            https://${{ vars.STAGING_APP_NAME }}.azurewebsites.net/healthz
+            https://${{ vars.APP_HOST }}/healthz
 
   deploy-production:
     needs: deploy-staging
@@ -400,44 +439,39 @@ jobs:
           path: app
       - uses: azure/login@v2
         with:
-          client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       - uses: azure/webapps-deploy@v3
         with:
-          app-name: ${{ vars.PROD_APP_NAME }}
-          slot-name: staging
+          app-name: ${{ vars.APP_NAME }}
           package: app
-      - name: Health check the new version
+      - name: Health check
         run: |
           curl --fail --retry 10 --retry-delay 15 --retry-all-errors \
-            https://${{ vars.PROD_APP_NAME }}-staging.azurewebsites.net/healthz
-      - name: Swap into production
-        run: |
-          az webapp deployment slot swap \
-            --resource-group ${{ vars.PROD_RESOURCE_GROUP }} \
-            --name ${{ vars.PROD_APP_NAME }} \
-            --slot staging --target-slot production
+            https://${{ vars.APP_HOST }}/healthz
 ```
+
+Both deploy jobs read the same variable names; GitHub fills them from the job's environment, so `vars.APP_NAME` is the staging app in one job and the production app in the other. None of these values is a secret: with OpenID Connect there is no password to protect, so they are stored as variables.
 
 **One-time setup, in order**
 
 1. Add a `/healthz` view in Django that returns 200 after checking the database connection. Both health checks depend on it.
-2. In the Azure portal, open Microsoft Entra ID, App registrations, New registration. Under Certificates and secrets, Federated credentials, add the scenario "GitHub Actions deploying Azure resources" twice, with subjects `repo:YOUR_ORG/YOUR_REPO:environment:staging` and `repo:YOUR_ORG/YOUR_REPO:environment:production`.
-3. On each resource group, add a role assignment of Contributor for that app registration. Scope it to the resource group, not the subscription.
-4. In GitHub, Settings, Secrets and variables, Actions: add the secrets `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID`, and the variables `STAGING_APP_NAME`, `PROD_APP_NAME` and `PROD_RESOURCE_GROUP`.
-5. Create the staging and production Environments, and add yourself as required reviewer on production.
-6. On App Service, set the startup command to run `python manage.py migrate --noinput` and then gunicorn, set `SCM_DO_BUILD_DURING_DEPLOYMENT=true` so Azure installs the Python packages, and create a slot named `staging` on the production app.
-7. Turn on branch protection for main, requiring the backend and frontend checks.
-8. Practice with a trivial change on staging before trusting the pipeline with production.
+2. Deploy the Bicep in `infra/`. For each environment it creates a user-assigned managed identity for GitHub (`id-mlh-github-staging`, `id-mlh-github-prod`) with a federated credential for subject `repo:YOUR_USER/YOUR_REPO:environment:staging` or `:environment:production`, and gives it Website Contributor on its own web app only. A managed identity is used instead of an Entra app registration because it lives in your resource group and Bicep can create it; university tenants often block app registrations.
+3. In GitHub, Settings, Secrets and variables, Actions: add repository variables `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID`.
+4. Create the `staging` and `production` Environments. In each, add environment variables `AZURE_CLIENT_ID` (the client ID of that environment's GitHub identity), `APP_NAME` and `APP_HOST` (the web app's default host name, from `az webapp show --query defaultHostName`). Add yourself as required reviewer on `production`.
+5. The Bicep also configures each web app: startup command running `python manage.py migrate --noinput` and then gunicorn, `SCM_DO_BUILD_DURING_DEPLOYMENT=true` so Azure installs the Python packages from `requirements.txt`, and the `/healthz` health check path.
+6. Turn on branch protection for main, requiring the backend and frontend checks.
+7. Practice with a trivial change on staging, then production, then practice a rollback, before trusting the pipeline.
 
-**Rollback:** run the same slot swap command again; the previous version waits in the staging slot.
+**Rollback:** in GitHub, open Actions, the Deploy workflow, and the last run that deployed a good version, then choose "Re-run all jobs". It rebuilds that commit and deploys it to staging and, after your approval, production. GitHub allows re-runs for 30 days; for an older version, revert the bad commit on main and let the pipeline deploy the revert.
 
 **Cautions**
 
-- A production slot shares the production database, so migrations must stay compatible with the previous app version.
+- Rollback runs an older build against a database the newer build already migrated, so migrations must stay compatible with the previous app version.
 - Running migrations at startup is fine on one instance. With several instances, move migrations into a separate pre-deploy step.
 - Once PostgreSQL is behind private endpoints, a GitHub-hosted runner cannot reach it; that is why migrations run from the app itself.
+- Staging and production share one App Service plan and one PostgreSQL server, so heavy load on staging slows production, and stopping the server to save money takes both down.
 
 ## Mobile app option (Capacitor)
 

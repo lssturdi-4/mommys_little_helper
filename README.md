@@ -2,7 +2,9 @@
 
 A web app that gives mothers and their support circle one place to track a baby's feeding, log expressed milk, and record daily routine, with **MiMi**, an AI assistant that answers questions from the baby's own logs.
 
-> **Status:** early development. The design is in [`docs/design.md`](docs/design.md); this README describes the intended structure and will be updated as the code lands.
+> **Status:** early development. The design is in [`docs/design.md`](docs/design.md) and the build plan in [`docs/work-items.md`](docs/work-items.md); this README describes the intended structure and will be updated as the code lands.
+>
+> This is a portfolio project. It runs a cost-reduced Azure deployment in Canada Central (one App Service plan and one PostgreSQL server shared by staging and production) that keeps the full design's structure and security model; see "Cost-reduced deployment" in the design doc for the trade-offs and the path to scale up.
 
 ## Features (v1)
 
@@ -20,20 +22,21 @@ A web app that gives mothers and their support circle one place to track a baby'
 | --- | --- |
 | Backend | Django, Django REST Framework, django-allauth |
 | Frontend | React, TypeScript, Vite, TanStack Query, Tailwind CSS |
-| Database | Azure Database for PostgreSQL (Flexible Server) |
+| Database | Azure Database for PostgreSQL (Flexible Server), one database per environment, Entra sign-in only |
 | Secrets | Azure Key Vault, accessed through managed identity |
-| Hosting | Azure App Service (Linux) |
+| Hosting | Azure App Service (Linux, Python 3.14): staging and production web apps on one plan |
 | AI | Azure OpenAI |
 | Email | Azure Communication Services |
 | Files | Azure Blob Storage |
 | Monitoring | Application Insights and Log Analytics |
 | CI/CD | GitHub Actions, deploying to Azure with OpenID Connect |
 | Infrastructure | Bicep |
+| Python tooling | uv, ruff, pytest |
 
 ## Repository layout
 
 ```
-backend/     Django project (accounts, connections, babies, tracking, stash, reminders, mimi)
+backend/     Django project: settings in config/, apps accounts, connections, babies, tracking, stash, reminders, mimi
 frontend/    React + TypeScript app
 infra/       Bicep templates for all Azure resources
 docs/        Design documents
@@ -44,10 +47,10 @@ docs/        Design documents
 
 ### Prerequisites
 
-- Python 3.12
+- Python 3.14 and [uv](https://docs.astral.sh/uv/)
 - Node.js 22
 - Docker and Docker Compose
-- Azure CLI (only needed to test MiMi against a real model)
+- Azure CLI with Bicep (needed to deploy the infrastructure or to test MiMi against a real model)
 
 ### Run locally
 
@@ -61,6 +64,14 @@ docker compose exec backend python manage.py createsuperuser
 ```
 
 The API runs at http://localhost:8000 and the web app at http://localhost:5173.
+
+Until `docker-compose.yml` exists (work item 1.13), run the backend on its own:
+
+```bash
+cd backend
+uv sync
+uv run python manage.py runserver
+```
 
 ### Configuration
 
@@ -90,10 +101,23 @@ Document each new variable in this table when the code starts reading it. The fr
 
 ```bash
 # Backend
-cd backend && pytest
+cd backend
+uv run pytest
+uv run ruff check .
+uv run ruff format --check .
 
 # Frontend
 cd frontend && npm test
+```
+
+### Add a Python dependency
+
+`backend/uv.lock` is the source of truth; App Service installs from a `requirements.txt` generated from it. After adding a package, regenerate the file and commit both (CI fails if they differ):
+
+```bash
+cd backend
+uv add <package>              # or: uv add --dev <package>
+uv export --no-dev --no-emit-project --no-header -o requirements.txt
 ```
 
 ## Deployment
@@ -101,10 +125,12 @@ cd frontend && npm test
 Every deployment goes through GitHub Actions:
 
 1. Pull requests run lint, tests and a migration check (`ci.yml`).
-2. A merge to `main` builds the app and deploys it to staging, then runs a health check (`deploy.yml`).
-3. After manual approval, it deploys to the production staging slot, health-checks it, and swaps it into production.
+2. A merge to `main` builds the app and deploys it to the staging web app, then runs a health check (`deploy.yml`).
+3. After manual approval, it deploys the same build to the production web app and health-checks it.
 
-To roll back, swap the production slots again. See the deployment guide in [`docs/design.md`](docs/design.md) for the one-time Azure and GitHub setup.
+To roll back, open the last good run of the Deploy workflow in GitHub Actions and choose "Re-run all jobs"; for runs older than 30 days, revert the bad commit on `main`.
+
+Azure resources are defined in `infra/` and deployed by hand with the Azure CLI: `shared.bicep` once, then `main.bicep` once per environment. See the deployment guide in [`docs/design.md`](docs/design.md) for the one-time Azure and GitHub setup.
 
 ## Security and privacy
 

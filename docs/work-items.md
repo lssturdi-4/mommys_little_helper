@@ -4,6 +4,8 @@ Work through the phases in order. Do not start a phase until the gate before it 
 
 How to use this file: tick the box when an item is done and tested. Each phase ends with a gate; every gate item must be ticked.
 
+This project runs the cost-reduced deployment described in `docs/design.md` ("Cost-reduced deployment"): one resource group, one App Service plan running a staging and a production web app, and one PostgreSQL server with a database per environment, all in Canada Central. Items below are written for that deployment.
+
 ---
 
 ## Phase 0: Decisions and accounts
@@ -15,7 +17,7 @@ How to use this file: tick the box when an item is done and tested. Each phase e
 - [x] **0.5** Register a domain and plan the email sending domain (SPF, DKIM and DMARC records).
 - [x] **0.6** [SEC] Turn on multi-factor authentication for every Azure and GitHub account involved. No shared accounts.
 - [x] **0.7** [SEC] In GitHub, enable secret scanning with push protection, Dependabot alerts and security updates, and require two-factor authentication.
-- [x] **0.8** [SEC] Use Azure role-based access with least privilege. Keep a separate everyday account from the one with owner rights.
+- [x] **0.8** [SEC] Use Azure role-based access with least privilege. Keep a separate everyday account from the one with owner rights. *Accepted exception: the Azure for Students subscription allows one account; MFA is on.*
 
 **Gate 0:** repo exists, Azure budget alert is on, region chosen, open questions answered, MFA on everywhere.
 
@@ -25,13 +27,13 @@ How to use this file: tick the box when an item is done and tested. Each phase e
 
 ### Infrastructure (Bicep, in `infra/`)
 
-- [ ] **1.1** Create separate resource groups for staging and production.
-- [ ] **1.2** Write Bicep for App Service plan, app and `staging` slot (production only), PostgreSQL Flexible Server, Key Vault, Blob Storage, Application Insights and Log Analytics.
-- [ ] **1.3** Create the managed identity and role assignments: Key Vault Secrets User, a database role for the app, Storage Blob Data Contributor.
+- [ ] **1.1** Use one resource group, `rg-mlh`, for both environments, with its budget alert on. Remove hand-built resources that Bicep will own; keep `email-mlh`.
+- [ ] **1.2** Write Bicep in Canada Central. `shared.bicep`: Basic B1 Linux App Service plan, PostgreSQL Flexible Server (Burstable B1ms, 32 GB), Log Analytics workspace, Azure OpenAI account. `main.bicep`, run once per environment with `staging.bicepparam` and `production.bicepparam`: web app (Python 3.14), database, Key Vault, Storage account, Application Insights. Include the private networking from 3.13 behind a parameter that defaults to off.
+- [ ] **1.3** Create a user-assigned managed identity per web app and its role assignments: Key Vault Secrets User on its environment's vault, Storage Blob Data Contributor on its environment's storage account, and a PostgreSQL role with rights on its own database only (created with `pgaadauth_create_principal` as the Entra admin). Set `AZURE_CLIENT_ID` on each app so `DefaultAzureCredential` picks its identity.
 - [ ] **1.4** [SEC] Key Vault: use role-based access, turn on soft delete and purge protection, and send its audit logs to Log Analytics.
-- [ ] **1.5** [SEC] PostgreSQL: require TLS, use Entra authentication for the app, turn on automated backups and point-in-time restore.
-- [ ] **1.6** [SEC] Storage: disable public blob access, use private containers only.
-- [ ] **1.7** Deploy staging from Bicep first, check it works, then deploy production from the same templates.
+- [ ] **1.5** [SEC] PostgreSQL: require TLS, use Entra authentication only (password sign-in off), turn on automated backups and point-in-time restore, and allow only Azure services through the firewall until private networking is on.
+- [ ] **1.6** [SEC] Storage: disable public blob access and shared-key access, require TLS 1.2, use private containers only.
+- [ ] **1.7** Deploy `shared.bicep`, then staging from `main.bicep`, check it works, then deploy production from the same template.
 
 ### Application skeletons
 
@@ -44,13 +46,13 @@ How to use this file: tick the box when an item is done and tested. Each phase e
 
 ### CI/CD (GitHub Actions)
 
-- [ ] **1.14** Add `ci.yml`: backend tests, migration check, front-end lint, tests and build.
-- [ ] **1.15** Create the Entra app registration with federated credentials for the `staging` and `production` environments. Scope its Contributor role to each resource group.
-- [ ] **1.16** Add `deploy.yml`. Create the GitHub Environments and make yourself required reviewer on `production`.
+- [ ] **1.14** Add `ci.yml`: backend lint (ruff), tests, migration check and a check that `requirements.txt` matches `uv.lock`; front-end lint, tests and build.
+- [ ] **1.15** In Bicep, create a user-assigned managed identity for GitHub per environment, with a federated credential for that GitHub environment (`repo:USER/REPO:environment:staging` or `:production`). Give each Website Contributor on its own web app only.
+- [ ] **1.16** Add `deploy.yml`. Create the GitHub Environments with their variables (`AZURE_CLIENT_ID`, `APP_NAME`, `APP_HOST`) and make yourself required reviewer on `production`.
 - [ ] **1.17** Turn on branch protection for `main`: pull request required, `backend` and `frontend` checks required, no force pushes.
 - [ ] **1.18** [SEC] Add to CI: `pip-audit`, `npm audit`, CodeQL code scanning, and a step that fails if any `.env` file is committed.
 - [ ] **1.19** Turn on Dependabot version updates for Python, npm and GitHub Actions.
-- [ ] **1.20** Make a trivial change and run it through staging and a production slot swap. Practice a rollback.
+- [ ] **1.20** Make a trivial change and run it through staging and production. Practice a rollback by re-running the last good deploy, and write the steps in the runbook.
 
 ### Accounts and authentication
 
@@ -129,13 +131,13 @@ How to use this file: tick the box when an item is done and tested. Each phase e
 
 ### Network hardening
 
-- [ ] **3.13** [SEC] Create the virtual network, turn on App Service VNet integration, add private endpoints for PostgreSQL, Key Vault and Storage, and disable their public network access.
-- [ ] **3.14** [SEC] After this change, confirm the app starts, runs migrations at startup, and passes health checks in both environments.
+- [ ] **3.13** [SEC] Turn on the private networking parameter: virtual network, App Service VNet integration, private endpoints for PostgreSQL, Key Vault and Storage, and public network access disabled. Private endpoints add a monthly cost each; for the portfolio deployment, turn it on to prove it works, then decide whether to keep it on. It must be on before the app holds real user data.
+- [ ] **3.14** [SEC] After this change, confirm the app starts, runs migrations at startup, and passes health checks in both environments. Turning it off again must leave both working.
 - [ ] **3.15** [SEC] Complete the permission matrix tests: every role against every endpoint.
 - [ ] **3.16** Set alerts for error rate, response time, database CPU and storage.
 - [ ] **3.17** [SEC] Review Microsoft Defender for Cloud recommendations and fix the high-severity ones.
 
-**Gate 3:** two real accounts share one baby end to end; the full role matrix passes; export and deletion work; private networking is on with public access disabled; first internal security review is done and its findings fixed.
+**Gate 3:** two real accounts share one baby end to end; the full role matrix passes; export and deletion work; private networking has been turned on with public access disabled and passed health checks; first internal security review is done and its findings fixed.
 
 ---
 
@@ -164,10 +166,12 @@ How to use this file: tick the box when an item is done and tested. Each phase e
 - [ ] **4.16** [SEC] Do a PostgreSQL restore drill into a scratch server and confirm the data.
 - [ ] **4.17** [SEC] Rotate every secret once as a rehearsal and write the runbook.
 - [ ] **4.18** Publish the privacy policy and terms of service, with the MiMi medical disclaimer. Have counsel review them.
-- [ ] **4.19** Write the runbook: rollback by slot swap, rotate a secret in Key Vault, restore the database.
+- [ ] **4.19** Write the runbook: rollback by re-running the last good deploy, rotate a secret in Key Vault, restore the database.
 - [ ] **4.20** Basic load test on staging with realistic logging and MiMi traffic.
 
 ### Closed beta
+
+A beta with real users needs the full design first: see "Scale up to the full design" under Later.
 
 - [ ] **4.21** Invite a small group of real users. Watch errors, alerts and MiMi cost daily for the first week.
 - [ ] **4.22** Collect feedback, fix the top issues and re-run the evaluation set and security scans.
@@ -184,6 +188,8 @@ How to use this file: tick the box when an item is done and tested. Each phase e
 - [ ] After any incident: write down what happened and what changed.
 
 ## Later (not v1)
+
+- [ ] Scale up to the full design before any real user data: pay-as-you-go subscription in a US region, separate resource groups, a Premium v3 plan with a `staging` slot and slot-swap deploys, a PostgreSQL server per environment, private networking on, separate everyday and owner accounts.
 
 - [ ] Capacitor wrapper for the app stores, with CORS and token authentication for mobile clients.
 - [ ] Billing and subscription tables, once the provider is chosen.
